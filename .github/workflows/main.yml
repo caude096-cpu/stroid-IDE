@@ -1,0 +1,86 @@
+# اسم سير العمل الذي سيظهر في تبويب Actions
+name: Build Native Android IDE
+
+# المشغلات: يعمل عند الدفع إلى الفرع الرئيسي أو عند طلب يدوي
+on:
+  push:
+    branches: [ "main", "master" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  workflow_dispatch: # يسمح بتشغيل البناء يدوياً من واجهة GitHub
+
+# متغيرات البيئة العامة المستخدمة في جميع الخطوات
+env:
+  JAVA_VERSION: '17'
+  JAVA_DIST: 'temurin'
+  GRADLE_OPTS: >-
+    -Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=512m
+    -Dfile.encoding=UTF-8 -XX:+HeapDumpOnOutOfMemoryError
+    -XX:+UseG1GC -Dkotlin.daemon.jvm.options=-Xmx2g
+
+jobs:
+  build:
+    name: Build Debug & Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1. سحب الكود من المستودع
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          submodules: 'recursive' # لدعم أي وحدات فرعية (مثل مكتبات المحرر أو Termux)
+
+      # 2. إعداد بيئة Java (ضرورية لبناء Android)
+      - name: Set up JDK ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v4
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: ${{ env.JAVA_DIST }}
+
+      # 3. منح صلاحية التنفيذ لـ Gradle Wrapper
+      - name: Grant Execute Permission for Gradlew
+        run: chmod +x ./gradlew
+
+      # 4. إعداد Gradle مع التخزين المؤقت (لتسريع البناء)
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # 5. استعادة ذاكرة التخزين المؤقت لتبعيات Gradle (اختياري لكنه يسرع البناء)
+      - name: Cache Gradle Dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      # 6. بناء نسخة Debug (للتجربة السريعة)
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug
+
+      # 7. بناء نسخة Release (موقعة وجاهزة للتوزيع)
+      # ملاحظة: ستحتاج إلى إعداد مفاتيح التوقيع (Keystore) في أسرار المستودع
+      - name: Build Release APK
+        run: ./gradlew assembleRelease
+
+      # 8. رفع ملف APK الناتج (Debug) كـ Artifact للتحميل
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7 # مدة الاحتفاظ بالملف (بالأيام)
+
+      # 9. رفع ملف APK الناتج (Release) كـ Artifact للتحميل
+      - name: Upload Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-release
+          path: app/build/outputs/apk/release/app-release.apk
+          retention-days: 7
+
+      # 10. (اختياري) تشغيل الاختبارات الآلية لضمان جودة الكود
+      - name: Run Unit Tests
+        run: ./gradlew test
